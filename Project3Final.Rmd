@@ -1,0 +1,430 @@
+---
+title: "Project 3: Spatial Clustering in Stop-and-Frisk Activity: Comparing White vs. Non-White Stops in Queens, New York"
+author: "Rina Deka"
+output:
+  bookdown::pdf_document2:
+    fig_caption: true
+    number_sections: false   # no numbered sections
+    toc: false               # no table of contents
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  fig.width = 6.5, 
+  fig.height = 4.5,
+  fig.align = "center", 
+  out.width = "100%"
+)
+```
+
+
+
+# Introduction 
+  This study analyzes stop-and-frisk data from 2023 in Queens, New York to investigate potential racial bias in policing. We compare the spatial distribution of stops involving individuals classified as white (including white, white Hispanic, and Middle Eastern, per U.S. Census definitions) versus non-white (Black, Asian/Pacific Islander, Native American, and other Hispanic).
+
+  Using spatial point process methods—including K- and L-functions, intensity estimation, and log-relative risk analysis—we assess clustering within each group in order to identify areas where one group is disproportionately targeted. The goal is to explore whether NYPD stop-and-frisk practices show spatial patterns suggestive of racial bias, with implications for public policy and policing equity.
+
+
+```{r preamble, include = FALSE}
+library(spatstat)
+library(sf)
+library(splancs)
+library(dplyr)
+library(tidyverse)
+library(tinytex)
+library(readr)
+library(viridis)
+library(spData)
+library(spdep)
+library(spatialreg) 
+library(spmodel)
+library(fields)
+library(ggplot2)
+
+load("nyc.Rdata")
+shapeNYC <- read_sf(dsn="nycgeomfiles",layer="nycgeom")
+
+nyc_data <- nyc %>% mutate(White = if_else(as.factor(SUSPECT_RACE_DESCRIPTION) %in% c("WHITE", "WHITE HISPANIC", "MIDDLE EASTERN/SOUTHWEST ASIAN"), 1, 0))
+
+# Filter data to Queens only
+nyc_queens <- nyc_data %>% 
+  filter(STOP_LOCATION_BORO_ME == "QUEENS" & !is.na(STOP_LOCATION_X) & !is.na(STOP_LOCATION_Y))
+
+
+plot(shapeNYC["BoroName"])
+
+
+#select Queens
+Queens=shapeNYC %>% filter(BoroName=="Queens") 
+QueensPoly=st_union(Queens$geometry) 
+plot(QueensPoly)
+
+QueensPolyMat=matrix(unlist(QueensPoly),ncol=2) 
+
+plot(QueensPolyMat,type="l")
+
+
+# Convert to boundary 
+boundary <- as.points(QueensPolyMat[,1], QueensPolyMat[,2])
+
+# Plot boundary to verify
+polymap(boundary, main = "Queens Boundary")
+
+```
+
+# Methods
+
+  We analyzed stop-and-frisk point pattern data from 2023 for the borough of Queens, New York. The dataset was compiled by the [New York Civil Liberties Union](https://www.nyclu.org/data/stop-and-frisk-data) and included geographic coordinates of stops and demographic attributes of the individuals stopped. Spatial boundary data were obtained from the associated `nycgeomfiles` folder. Data processing and analysis were conducted in R using packages, most notably `splancs`, `spatstat` and `tidyverse`.
+
+  Individuals were classified into two groups using U.S. Census definitions: **White** (White, White Hispanic, and Middle Eastern/Southwest Asian) and **Non-White** (Black, Asian/Pacific Islander, Native American, and Other Hispanic). Stops with missing coordinates were removed, and the analysis was restricted to those falling within the geographic boundary of Queens.
+
+## Exploratory Spatial Analysis
+
+  We first visualized the spatial point patterns for both White and Non-White stops and estimated their first-order intensities using kernel density estimation. A Gaussian kernel with a bandwidth of \( b = 10{,}000 \) and a \( 100 \times 100 \) grid resolution was used to smooth the point process.
+
+## Second-Order Summary Statistics
+
+T   o assess spatial clustering, we calculated the empirical \( K(h) \) function and its transformed version \( L(h) = \sqrt{K(h)/\pi} \) over a sequence of distances \( h \). Complete spatial randomness (CSR) was tested by comparing observed values to envelopes generated from 99 Monte Carlo simulations under CSR.
+
+## Log-Relative Risk Analysis
+
+  To directly compare spatial differences between the two groups, we computed the log-relative risk function:
+  \[
+  r(s) = \log\left( \frac{\lambda_1(s)}{\lambda_0(s)} \right) - \log\left( \frac{n_1}{n_0} \right),
+  \] 
+   where \( \lambda_1(s) \) and \( \lambda_0(s) \) represent kernel-smoothed intensity estimates for Non-White and White stops, respectively, and \( n_1 \) and \( n_0 \) are the total number of stops in each group. A small constant \( \epsilon = 10^{-6} \) was added to avoid undefined logarithms.
+
+## Monte Carlo Inference
+
+  To assess statistical significance, we performed 200 Monte Carlo simulations under a random labeling hypothesis. Stop locations were pooled, and group labels were randomly reassigned. For each simulation, the log-relative risk surface was recomputed, and 95% pointwise tolerance intervals were constructed. Regions where the observed log-relative risk exceeded these bounds were identified as statistically significant.
+
+
+
+# Results
+
+## Exploratory Spatial Analysis
+
+```{r, echo = FALSE, message = FALSE, fig.width = 7.5, fig.cap="Spatial Point Patterns for White and Non-White Stops in Queens, NY."}
+# Split into White vs Non-White
+white_pts <- nyc_queens %>% filter(White == 1)
+nonwhite_pts <- nyc_queens %>% filter(White == 0)
+
+
+# Convert White and Non-White groups into splancs point arrays
+white_pts <- as.points(white_pts$STOP_LOCATION_X, white_pts$STOP_LOCATION_Y)
+nonwhite_pts <- as.points(nonwhite_pts$STOP_LOCATION_X, nonwhite_pts$STOP_LOCATION_Y)
+
+
+# Set up a side-by-side plotting layout
+par(mfrow = c(1, 2), mar = c(4, 4, 2, 2))  # 1 row, 2 columns
+
+# Plot White Stops
+polymap(boundary, xlim = xlim, ylim = ylim)
+pointmap(white_pts, col = "blue", add = TRUE, pch = 20, cex = 0.5)
+title("White Stops in Queens", cex.main = 1.4)
+
+# Plot Non-White Stops
+polymap(boundary, xlim = xlim, ylim = ylim)
+pointmap(nonwhite_pts, col = "red", add = TRUE, pch = 20, cex = 0.5)
+title("Non-White Stops in Queens", cex.main = 1.4)
+```
+  
+  
+  Figure 1 above displays the spatial locations of stop-and-frisk incidents for White and Non-White individuals in Queens. This cursory look tells us that Non-White stops were substantially more numerous (500 Non-White stops as opposed to 890 White stops), and widely distributed across the borough. Meanwhile, White stops were more sparse and geographically concentrated in the northwestern region.
+
+
+```{r, echo = FALSE, warning = FALSE, message = FALSE, fig.width = 7.5, fig.cap = "Kernel density estimates of White and Non-White stops in Queens."}
+# Filter again just in case
+# Check points contained within
+inside.pts.white <- inout(white_pts, boundary)
+inside.pts.nonwhite <- inout(nonwhite_pts, boundary)
+
+#sum(!inside.pts.white)        # Should be 0
+#sum(!inside.pts.nonwhite)     # Should be 0
+
+# Making sure no points are inside the polygon
+white_pts_closed <- white_pts[inside.pts.white, ]
+nonwhite_pts_closed <- nonwhite_pts[inside.pts.nonwhite, ]
+
+# splancs points 
+white_pts_closed <- as.points(white_pts_closed[,1], white_pts_closed[,2])
+nonwhite_pts_closed <- as.points(nonwhite_pts_closed[,1], nonwhite_pts_closed[,2])
+
+# Try more forgiving kernel parameters
+b <- 10000        # larger bandwidth
+lam.nx <- 100
+lam.ny <- 100
+
+# Kernel estimation
+lam_white <- kernel2d(white_pts_closed, boundary, b, lam.nx, lam.ny, quiet = TRUE)
+lam_nonwhite <- kernel2d(nonwhite_pts_closed, boundary, b, lam.nx, lam.ny, quiet = TRUE)
+
+
+
+
+# Set plotting area to show plots side by side
+par(mfrow = c(1, 2), mar = c(5, 5, 4, 7))
+# par(mar = c(5, 5, 4, 7))  # bottom, left, top, right
+# White Stops Density Estimate with color bar
+image.plot(lam_white$x, lam_white$y, lam_white$z,
+           col = topo.colors(100), asp = 1,
+           main = "White Stops Density Estimate",
+           xlab = "", ylab = "")
+polymap(boundary, add = TRUE)
+
+# Non-White Stops Density Estimate with color bar
+image.plot(lam_nonwhite$x, lam_nonwhite$y, lam_nonwhite$z,
+           col = topo.colors(100), asp = 1,
+           main = "Non-White Stops Density Estimate",
+           xlab = "", ylab = "")
+polymap(boundary, add = TRUE)
+
+# Reset plotting layout
+par(mfrow = c(1, 1))
+
+```
+  
+  
+  Kernel-smoothed intensity surfaces (Figure 2) reveal distinct spatial patterns in stop density between the two groups. White stops exhibit a single dominant hotspot in the northwest, while Non-White stops show higher intensity across a broader central and southern corridor of the borough. These patterns suggest differential spatial targeting between the two groups, and validate the patterns found in the point patterns from Figure 1.
+
+## Second-Order Summary Statistics
+
+```{r, echo = FALSE, message = FALSE, warning = FALSE, fig.width = 7.6, fig.cap="K-functions for White and Non-White stops with CSR expectation."}
+# Set seed for reproducibility
+set.seed(123)
+
+# --- Step 1: Define h values ---
+all_pts <- rbind(white_pts, nonwhite_pts)
+hull_idx <- chull(all_pts)
+hull_coords <- all_pts[hull_idx, ]
+max_dist <- max(dist(hull_coords))
+h_vals <- seq(1000, 0.3 * max_dist, length.out = 30)
+
+# --- Step 2: Compute K and L functions ---
+K_white <- khat(white_pts, boundary, h_vals)
+K_nonwhite <- khat(nonwhite_pts, boundary, h_vals)
+L_white <- sqrt(K_white / pi)
+L_nonwhite <- sqrt(K_nonwhite / pi)
+
+# --- Step 3: Plot K-functions side-by-side ---
+par(mfrow = c(1, 2), mar = c(4, 4, 4, 1))
+
+# K-function: White Stops
+plot(h_vals, K_white, type = "l", col = "blue", lwd = 2,
+     ylab = "K(h)", xlab = "h_vals", main = "K-function: White Stops")
+lines(h_vals, pi * h_vals^2, col = "red", lty = 2)
+legend("topleft", legend = c("Observed K(h)", "CSR Expectation"),
+       col = c("blue", "red"), lty = c(1, 2), lwd = 2)
+
+# K-function: Non-White Stops
+plot(h_vals, K_nonwhite, type = "l", col = "blue", lwd = 2,
+     ylab = "K(h)", xlab = "h_vals", main = "K-function: Non-White Stops")
+lines(h_vals, pi * h_vals^2, col = "red", lty = 2)
+legend("topleft", legend = c("Observed K(h)", "CSR Expectation"),
+       col = c("blue", "red"), lty = c(1, 2), lwd = 2)
+```
+
+```{r, echo = FALSE, warning = FALSE, message = FALSE, fig.width = 8, fig.cap="L-functions for White and Non-White stops."}
+
+# --- Step 4: CSR Envelopes (L only) ---
+env_white <- Kenv.csr(nrow(white_pts),boundary, nsim = 99, h_vals, quiet = TRUE)
+env_nonwhite <- Kenv.csr(nrow(nonwhite_pts),boundary, nsim = 99, h_vals, quiet = TRUE)
+
+env_L_white <- cbind(sqrt(env_white$lower / pi), sqrt(env_white$upper / pi))
+env_L_nonwhite <- cbind(sqrt(env_nonwhite$lower / pi), sqrt(env_nonwhite$upper / pi))
+
+
+# --- Step 5: L(h) - h with soft envelopes ---
+par(mfrow = c(1, 2), mar = c(4, 4, 4, 1))
+
+# L(h) - h: White
+L_white_h <- L_white - h_vals
+env_white_low <- env_L_white[, 1] - h_vals
+env_white_high <- env_L_white[, 2] - h_vals
+
+plot(h_vals, L_white_h, type = "l", col = "black", lwd = 2,
+     ylab = expression(L(h) - h), xlab = "h",
+     main = "L-function: White Stops with CSR Envelope",
+     ylim = range(c(L_white_h, env_white_low, env_white_high)))
+
+# Shaded envelope
+polygon(c(h_vals, rev(h_vals)), c(env_white_low, rev(env_white_high)),
+        col = adjustcolor("green", alpha.f = 0.3), border = NA)
+
+# Dashed envelope edges
+lines(h_vals, env_white_low, col = "green", lwd = 2, lty = 2)
+lines(h_vals, env_white_high, col = "green", lwd = 2, lty = 2)
+
+# Add observed line and CSR expectation
+lines(h_vals, L_white_h, col = "black", lwd = 2)
+abline(h = 0, col = "red", lty = 2)
+
+# Legend
+legend("topleft",
+       legend = c("Observed L(h)-h", "CSR Envelope", "CSR Expectation"),
+       col = c("black", "green", "red"),
+       lty = c(1, 2, 2),
+       lwd = c(2, 2, 1),
+       bg = "white")
+
+# L(h) - h: Non-White
+L_nonwhite_h <- L_nonwhite - h_vals
+env_nonwhite_low <- env_L_nonwhite[, 1] - h_vals
+env_nonwhite_high <- env_L_nonwhite[, 2] - h_vals
+
+plot(h_vals, L_nonwhite_h, type = "l", col = "purple", lwd = 2,
+     ylab = expression(L(h) - h), xlab = "h",
+     main = "L-function: Non-White Stops with CSR Envelope",
+     ylim = range(c(L_nonwhite_h, env_nonwhite_low, env_nonwhite_high)))
+
+# Shaded envelope
+polygon(c(h_vals, rev(h_vals)), c(env_nonwhite_low, rev(env_nonwhite_high)),
+        col = adjustcolor("blue", alpha.f = 0.3), border = NA)
+
+# Dashed envelope edges
+lines(h_vals, env_nonwhite_low, col = "blue", lwd = 2, lty = 2)
+lines(h_vals, env_nonwhite_high, col = "blue", lwd = 2, lty = 2)
+
+# Add observed line and CSR expectation
+lines(h_vals, L_nonwhite_h, col = "purple", lwd = 2)
+abline(h = 0, col = "red", lty = 2)
+
+# Legend
+legend("topleft",
+       legend = c("Observed L(h)-h", "CSR Envelope", "CSR Expectation"),
+       col = c("purple", "blue", "red"),
+       lty = c(1, 2, 2),
+       lwd = c(2, 2, 1),
+       bg = "white")
+
+```
+  
+  
+  Figure 3 and 4 (respectively) shows the estimated \( K(h) \) and \( L(h) - h \) functions for each group, compared against 99 Monte Carlo simulations under the null hypothesis of complete spatial randomness (CSR). The \( K(h) \) function measures the expected number of additional points within a distance \( h \) of a typical point, while the transformed \( L(h) \) function stabilizes the variance and linearizes the expected value under CSR to \( L(h) = h \). By subtracting \( h \), we center the expectation at zero, making it easier to interpret deviations from randomness.
+
+  Under CSR, we expect \( L(h) - h \approx 0 \) at all scales. If the observed curve lies **above** this line (and outside the simulation envelope), it indicates clustering; more points are found near each other than expected by chance. Conversely, curves **below** the envelope would suggest inhibition or regular spacing.
+
+  For both White and Non-White groups,  we see that the observed \( K(h) \) lies above the CSR expectation, and the observed \( L(h) - h \) curves lie well above and outside the CSR envelopes, indicating **strong** spatial clustering at all distances. The effect is especially pronounced for Non-White stops at small scales, where the curve departs more sharply from the envelope.
+
+  Notably, the envelopes themselves are relatively narrow, indicating low variability in the simulated CSR realizations. This strengthens our confidence that the observed clustering is unlikely to have occurred by chance. These results suggest that while both groups exhibit clustered spatial patterns, clustering among Non-White stops is stronger and more persistent across space.
+
+
+
+
+
+
+
+
+
+
+## Log-Relative Risk Analysis with Monte Carlo Inference
+
+```{r, include = FALSE, message = FALSE, warning = FALSE}
+# Getting the densities for log relative risk 
+white_dens <- lam_white$z
+nonwhite_dens <- lam_nonwhite$z
+
+#Setting up small epsilon to avoid log(0) errors
+epsilon <- 1e-6
+log_rel_risk <- log((nonwhite_dens + epsilon) / (white_dens + epsilon))
+
+# Subtracting the global adjustment term 
+n1 <- nrow(nonwhite_pts_closed)
+n0 <- nrow(white_pts_closed)
+
+log_rel_risk <- log_rel_risk - log(n1 / n0)
+
+
+set.seed(123)  # for reproducibility
+nsim <- 200    # number of simulations
+sim_logrisk <- array(NA, dim = c(dim(log_rel_risk), nsim))
+
+# Store the total counts once
+n_white <- nrow(white_pts_closed)
+n_nonwhite <- nrow(nonwhite_pts_closed)
+
+for (i in 1:nsim) {
+  # Combine all points
+  all_pts <- rbind(white_pts_closed, nonwhite_pts_closed)
+  
+  # Shuffle labels
+  permuted_indices <- sample(1:nrow(all_pts))
+  white_sim <- all_pts[permuted_indices[1:n_white], ]
+  nonwhite_sim <- all_pts[permuted_indices[(n_white+1):(n_white + n_nonwhite)], ]
+  
+  # Kernel densities (don't normalize!)
+  lam_white_sim <- kernel2d(white_sim, boundary, b, lam.nx, lam.ny, quiet = TRUE)
+  lam_nonwhite_sim <- kernel2d(nonwhite_sim, boundary, b, lam.nx, lam.ny, quiet = TRUE)
+  
+  # Log-relative risk with adjustment
+  epsilon <- 1e-6
+  sim_logrisk[,,i] <- log((lam_nonwhite_sim$z + epsilon) / (lam_white_sim$z + epsilon)) -
+                      log(n_nonwhite / n_white)
+}
+
+
+# Compute quantiles (95% tolerance interval)
+lower_bound <- apply(sim_logrisk, c(1, 2), quantile, probs = 0.025, na.rm = TRUE)
+upper_bound <- apply(sim_logrisk, c(1, 2), quantile, probs = 0.975, na.rm = TRUE)
+
+# Adding the signifance ctiterion/threshold
+sig_high <- log_rel_risk > upper_bound
+sig_low <- log_rel_risk < lower_bound
+
+#Making sure no overlap due to edge effects 
+sig_low[sig_high] <- FALSE
+```
+
+
+
+```{r, echo=FALSE, message=FALSE, warning = FALSE, fig.cap = "Significant log-relative risk surface comparing White and Non-White stops."}
+# Base image
+image(lam_nonwhite$x, lam_nonwhite$y, log_rel_risk,
+      col = topo.colors(100), asp = 1,
+      main = "Significant Log-Relative Risk (White vs. Nonwhite Stops)",
+      xlab = "", ylab = "")
+
+# Contours of log-relative risk
+contour(lam_nonwhite$x, lam_nonwhite$y, log_rel_risk, add = TRUE)
+
+# Boundary
+polymap(boundary, add = TRUE)
+
+# Significant regions
+contour(lam_nonwhite$x, lam_nonwhite$y, sig_high, levels = 1, add = TRUE, col = "red", lwd = 2)
+contour(lam_nonwhite$x, lam_nonwhite$y, sig_low, levels = 1, add = TRUE, col = "purple", lwd = 2)
+
+# --- Colorbar (move it further to the right with `smallplot`) ---
+image.plot(lam_nonwhite$x, lam_nonwhite$y, log_rel_risk,
+           col = topo.colors(100), legend.only = TRUE,
+           legend.args = list(text = "Log-Relative Risk", side = 4, line = 2.5, cex = 0.8),
+           smallplot = c(0.85, 0.88, 0.23, 0.8),
+           reset = FALSE)  # controls bar placement
+
+# --- Move contour line legend slightly into the margin ---
+legend("topleft", inset = c(0.01, 0.01),
+       legend = c("High (Nonwhite > White)", "Low (White > Nonwhite)"),
+       col = c("red", "purple"), lwd = 2, bty = "n", cex = 0.9)
+
+```
+
+  
+  
+  Figure 5 presents the log-relative risk surface comparing the spatial intensity of stops for Non-White versus White individuals in Queens, with 95% Monte Carlo significance contours overlaid. The log-relative risk function \( r(s) \) quantifies the spatially varying ratio of stop intensities. Positive values (in yellow/orange/red) indicate areas where Non-White stops are more frequent relative to White stops; negative values (in green/blue/purple) indicate the opposite.
+
+  The red contour lines mark areas where the stop rate for Non-White individuals is **significantly** higher than expected under random labeling. A smaller region in the far northwest is enclosed by a purple contour, indicating significantly higher White stop intensity in that area.
+
+  These findings provide strong evidence of racial disparity in spatial policing patterns. In particular, central and southern regions of Queens show elevated and statistically significant stop intensities for Non-White individuals, while only one smaller area favored higher White stop intensity.
+
+
+# Discussion and Conclusion 
+
+  Our analysis found strong spatial clustering in stop-and-frisk incidents for both White and Non-White individuals in Queens, with clustering more pronounced for Non-White stops. Several areas—particularly in central and southern Queens—showed significantly higher stop intensities for Non-White individuals, while a smaller region in the northwest showed relatively more stops of White individuals.
+
+  These patterns may reflect a mix of demographic realities and enforcement practices. Queens is one of the most racially diverse boroughs in the U.S., and areas like Jamaica and Jackson Heights have large Non-White populations. However, observed disparities may also indicate uneven policing across neighborhoods.
+
+  Notably, the classification of "White" in this analysis includes White Hispanics and Middle Eastern individuals per U.S. Census definitions. This may partially explain the presence of clustered White stops, and suggests that future work could benefit from disaggregating race and ethnicity more precisely.
+
+  Further limitations include our assumption of complete spatial randomness (CSR), which does not account for factors like population density or patrol zones. Moreover, stop locations reflect where police intervene—not necessarily where behavior occurs—so spatial clustering may reflect officer presence more than suspect activity.
+
+  Overall, these results suggest meaningful racial disparities in where and how stop-and-frisk practices are applied, warranting further investigation and policy scrutiny.
